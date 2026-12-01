@@ -179,23 +179,31 @@ body.pdfmode .doc .micg{display:none}
  <button id="bItems">Items</button>
  <button id="bUsers">Users</button>
  <span id="who"></span>
+ <button id="bPass">Password</button>
  <button id="bOut">Sign out</button>
 </header>
 <main>
  <section id="vLogin" class="view on"><div class="paper login"><h2 id="lgTitle" style="margin-top:0">Sign in</h2>
   <label class="f">Full name<input type="text" id="lgName" autocomplete="name"></label>
-  <label class="f" style="margin-top:8px">Username<input type="text" id="lgUser" autocomplete="username" autocapitalize="none"></label>
+  <label class="f" style="margin-top:8px">Username or email<input type="text" id="lgUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
   <label class="f" style="margin-top:8px">Password<input type="password" id="lgPass" autocomplete="current-password"></label>
   <p id="loginMsg" style="color:var(--dang);min-height:1.2em;font-size:13px"></p>
   <button class="pri" id="lgGo" style="width:100%">Sign in</button>
   <button id="lgForgot" style="width:100%;margin-top:8px">Forgot password?</button>
-  <div id="rcArea" hidden style="margin-top:8px"><label class="f">Recovery code<input type="text" id="rcIn" autocapitalize="characters"></label><p style="font-size:12px;color:var(--mut)">Type the admin username and a new password in the boxes above, then press Reset.</p><button id="rcGo" style="width:100%">Reset password</button></div></div></section>
+  <button id="lgSetup" style="width:100%;margin-top:8px;border:0;background:none;color:var(--mut);text-decoration:underline">First-time setup</button></div></section>
+
+ <section id="vPass" class="view"><div class="paper login"><h2 style="margin-top:0">Change your password</h2>
+  <label class="f">Current password<input type="password" id="pwOld" autocomplete="current-password"></label>
+  <label class="f" style="margin-top:8px">New password (6+ characters)<input type="password" id="pwNew" autocomplete="new-password"></label>
+  <p id="pwMsg" style="color:var(--dang);min-height:1.2em;font-size:13px"></p>
+  <button class="pri" id="pwGo" style="width:100%">Change password</button></div></section>
 
  <section id="vUsers" class="view"><div class="paper"><h2 style="margin-top:0">Users</h2><div class="list" id="uList"></div>
-  <h2>Add a user</h2><div class="grid"><label class="f">Full name<input type="text" id="uName"></label><label class="f">Username<input type="text" id="uUser" autocapitalize="none"></label><label class="f">Password (6+ characters)<input type="password" id="uPass" autocomplete="new-password"></label><label class="f">Role<select id="uRole"><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label></div>
-  <div class="row"><button class="pri" id="uAdd">Add user</button></div></div></section>
+  <h2>Add a user</h2><div class="grid"><label class="f">Full name<input type="text" id="uName"></label><label class="f">Username or email<input type="text" id="uUser" autocapitalize="none" spellcheck="false"></label><label class="f">Password (6+ characters)<input type="password" id="uPass" autocomplete="new-password"></label><label class="f">Role<select id="uRole"><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label></div>
+  <div class="row"><button class="pri" id="uAdd">Add user</button></div>
+  <p style="font-size:12px;color:var(--mut);margin:6px 0 0">Users who sign in with an email address can reset a forgotten password themselves. Turning a user off stops them signing in.</p></div></section>
 
- <section id="vList" class="view"><div class="paper noprint" id="rcBox" hidden style="margin-bottom:10px">Recovery code (write it down, it is shown only once): <b></b> <button id="rcOk">Done</button></div><div class="list" id="list"></div>
+ <section id="vList" class="view"><div class="paper noprint" id="migBox" hidden style="margin-bottom:10px"><span id="migTxt"></span><div class="row" style="margin-top:8px"><button class="pri" id="migGo">Upload to shared data</button><button id="migSkip">Not now</button></div></div><div class="list" id="list"></div>
   <div class="row noprint"><button id="bExp">Export all (backup)</button><label class="btn">Import backup<input id="fImp" type="file" accept=".json" hidden></label></div>
  </section>
 
@@ -247,19 +255,60 @@ body.pdfmode .doc .micg{display:none}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 (function(){
 var $=function(s,r){return (r||document).querySelector(s)};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
-var DB=null,cache={sr_counters:{},sr_reports:[]},users=[],sess=null;
-function fail(e){toast('Could not save'+(e&&e.message?': '+e.message:''))}
+var cache={sr_reports:[],sr_receipts:[],sr_dnotes:[],sr_items:[]},users=[],sess=null;
+/* ---- shared data: Firebase (one login and one set of data on every device) ---- */
+var FB_CFG={apiKey:"AIzaSyCfbc-k3PZSjtNFbFhSAwJaTXdt-BPy8NM",authDomain:"widad-reports.firebaseapp.com",projectId:"widad-reports",storageBucket:"widad-reports.firebasestorage.app",messagingSenderId:"246786484166",appId:"1:246786484166:web:2acd28697e5bd2323ff4c7"};
+var fapp=null,fauth=null,fdb=null;
+var COL={sr_reports:'reports',sr_receipts:'receipts',sr_dnotes:'dnotes',sr_items:'items'};
+function dbMsg(e){
+ var c=e&&e.code||'';
+ if(c==='offline-new')return 'You are offline. Connect to the internet to save a new document, because it needs a number.';
+ if(c==='setup-exists')return 'An admin account already exists. Sign in, or ask the admin to add you.';
+ if(c==='permission-denied')return 'The database refused this. Check the Firestore rules, or ask the admin whether your account is turned on.';
+ if(c==='unavailable')return 'Cannot reach the server. Check your internet connection.';
+ return 'Could not save'+(e&&e.message?': '+e.message:'');
+}
+function fail(e){toast(dbMsg(e))}
+function canon(o){if(Array.isArray(o))return '['+o.map(canon).join(',')+']';if(o&&typeof o==='object')return '{'+Object.keys(o).sort().map(function(k){return JSON.stringify(k)+':'+canon(o[k])}).join(',')+'}';return JSON.stringify(o)}
+function writeOps(col,ops){
+ var all=[];
+ for(var i=0;i<ops.length;i+=400){var b=fdb.batch();ops.slice(i,i+400).forEach(function(op){var ref=fdb.collection(col).doc(String(op[0]==='set'?op[1].id:op[1]));if(op[0]==='set')b.set(ref,op[1]);else b.delete(ref)});all.push(b.commit())}
+ return Promise.all(all);
+}
+/* store.set keeps the old call style: it compares with what is loaded and writes only the changed documents */
 var store={get:function(k,d){return cache[k]===undefined?d:JSON.parse(JSON.stringify(cache[k]))},
- set:function(k,v){cache[k]=JSON.parse(JSON.stringify(v));try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Storage is full or blocked. Export a backup.');return false}return true}};
+ set:function(k,v){
+  var nv=JSON.parse(JSON.stringify(v)),col=COL[k];
+  if(!col||!fdb){cache[k]=nv;return true}
+  var old={};(cache[k]||[]).forEach(function(r){if(r&&r.id)old[r.id]=r});
+  var ops=[];nv.forEach(function(r){if(!r||!r.id)return;var o=old[r.id];delete old[r.id];if(!o||canon(o)!==canon(r))ops.push(['set',r])});
+  Object.keys(old).forEach(function(id){ops.push(['del',id])});
+  cache[k]=nv;
+  if(ops.length)writeOps(col,ops).catch(fail);
+  return true}};
 
 var DEF={nameEn:'Widad Alarab Solutions Company',nameAr:'شركة حلول وداد العرب',crEn:'CR: 7055563713',vat:'VAT No.: 315157054100003',deptEn:'Technical Services Department\nMedical Supplies\nMedical Equipment',deptAr:'إدارة الخدمات الفنية\nمستلزمات طبية\nمعدات وأجهزة طبية',email:'medistroksa@gmail.com',tel:'Tel : 012 6510017 - Fax : 012 6510017',addrEn:'Ali Ibn Abi Talib Street, As Sharafiyah Dist, Jeddah, KSA',addrAr:'الشرفية ، شارع علي بن أبي طالب ، جدة ، المملكة العربية السعودية',title:'Maintenance Report',titleAr:'تقرير صيانة',brand:'Medistro',prefix:'',next:1,rnext:1,logo:'data:image/png;base64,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'};
 function mkS(st){var o=Object.assign({},DEF);st=st||{};o.next=st.next||DEF.next;o.rnext=st.rnext||DEF.rnext;o.dnext=st.dnext||1;return o}
-function saveCtr(){store.set('sr_counters',{next:S.next,rnext:S.rnext,dnext:S.dnext})}
-var S=mkS(store.get('sr_counters',{}));
+var S=mkS({});
+/* numbers come from one shared counter, so two devices never get the same number */
+async function assignNo(kind){
+ if(navigator.onLine===false)throw {code:'offline-new'};
+ var ref=fdb.collection('meta').doc('counters');
+ return fdb.runTransaction(async function(tx){var d=await tx.get(ref),c=d.exists?d.data():{},n=parseInt(c[kind],10)||1,o={};o[kind]=n+1;tx.set(ref,o,{merge:true});return n});
+}
+async function raiseCounters(m){
+ var ref=fdb.collection('meta').doc('counters');
+ await fdb.runTransaction(async function(tx){var d=await tx.get(ref),c=d.exists?d.data():{},o={},ch=false;
+  ['next','rnext','dnext'].forEach(function(f){var cv=parseInt(c[f],10)||1,nv=parseInt(m[f],10)||0;if(nv>cv){o[f]=nv;ch=true}});
+  if(ch)tx.set(ref,o,{merge:true})});
+}
 /* Home Screen / app icon from the company logo */
 (function(){try{['apple-touch-icon','icon'].forEach(function(r){var l=document.createElement('link');l.rel=r;l.href=DEF.logo;document.head.appendChild(l)})}catch(e){}})();
 
@@ -333,7 +382,7 @@ document.addEventListener('click',function(e){
  toast(nl==='ar-SA'?'Voice language: Arabic':'Voice language: English');
 });
 document.addEventListener('input',function(e){if(mic&&e.target===mic.ta){mic.base=mic.ta.value;mic.finals=[]}});
-function toast(m){var t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},2200)}
+function toast(m){var t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},Math.max(2200,String(m).length*55))}
 function show(id){stopMic();document.querySelectorAll('.view').forEach(function(v){v.classList.remove('on')});$(id).classList.add('on');window.scrollTo(0,0)}
 
 function reports(){return store.get('sr_reports',[])}
@@ -419,16 +468,18 @@ function newReport(){
  cur={id:'r'+Date.now(),no:no,f:{date:new Date().toISOString().slice(0,10),sdate:new Date().toISOString().slice(0,10),engName:sess?sess.name:'',engSig:SIGN},parts:[],fresh:true};
  renderForm();show('#vForm');
 }
-function save(asNew){
+var saving=false;
+async function save(asNew){
+ if(saving)return;
  collect();
+ if(asNew){cur.id='r'+Date.now();cur.fresh=true}
+ if(cur.fresh){saving=true;try{cur.no=(S.prefix||'')+String(await assignNo('next')).padStart(3,'0');cur.fresh=false}catch(e){saving=false;fail(e);return}saving=false}
  var all=reports();
- if(asNew){cur.id='r'+Date.now();cur.no=(S.prefix||'')+String(S.next).padStart(3,'0');cur.fresh=true}
  cur.updated=Date.now();
  var rec={id:cur.id,no:cur.no,f:cur.f,parts:cur.parts,updated:cur.updated};
  var i=all.findIndex(function(x){return x.id===cur.id});
  if(i>-1)all[i]=rec;else all.push(rec);
  if(!store.set('sr_reports',all))return;
- if(cur.fresh){S.next=(parseInt(S.next,10)||0)+1;saveCtr();cur.fresh=false}
  $('#srno').textContent=cur.no;toast('Saved report '+cur.no);
 }
 
@@ -514,14 +565,16 @@ function newReceipt(){
  cur={id:'v'+Date.now(),no:String(S.rnext).padStart(3,'0'),f:{date:new Date().toISOString().slice(0,10),cashier:sess?sess.name:'',recSig:SIGN},fresh:true};
  renderReceipt();show('#vRForm');
 }
-function rsave(asNew){
- rcollect();var all=receipts();
- if(asNew){cur.id='v'+Date.now();cur.no=String(S.rnext).padStart(3,'0');cur.fresh=true}
+async function rsave(asNew){
+ if(saving)return;
+ rcollect();
+ if(asNew){cur.id='v'+Date.now();cur.fresh=true}
+ if(cur.fresh){saving=true;try{cur.no=String(await assignNo('rnext')).padStart(3,'0');cur.fresh=false}catch(e){saving=false;fail(e);return}saving=false}
+ var all=receipts();
  cur.updated=Date.now();
  var rec={id:cur.id,no:cur.no,f:cur.f,updated:cur.updated},i=all.findIndex(function(x){return x.id===cur.id});
  if(i>-1)all[i]=rec;else all.push(rec);
  if(!store.set('sr_receipts',all))return;
- if(cur.fresh){S.rnext=(parseInt(S.rnext,10)||0)+1;saveCtr();cur.fresh=false}
  $('#rno').textContent=cur.no;toast('Saved receipt '+cur.no);
 }
 document.addEventListener('change',function(e){var t=e.target;if(t.dataset&&t.dataset.m&&t.checked)document.querySelectorAll('#rpaper [data-m]').forEach(function(x){if(x!==t)x.checked=false})});
@@ -597,14 +650,16 @@ function newDN(){
  cur={id:'d'+Date.now(),no:String(S.dnext).padStart(3,'0'),f:{date:d,delBy:sess?sess.name:'',delSig:SIGN},rows:[],fresh:true};
  renderDN();show('#vDForm');
 }
-function dsave(asNew){
- dcollect();var all=dnotes();
- if(asNew){cur.id='d'+Date.now();cur.no=String(S.dnext).padStart(3,'0');cur.fresh=true}
+async function dsave(asNew){
+ if(saving)return;
+ dcollect();
+ if(asNew){cur.id='d'+Date.now();cur.fresh=true}
+ if(cur.fresh){saving=true;try{cur.no=String(await assignNo('dnext')).padStart(3,'0');cur.fresh=false}catch(e){saving=false;fail(e);return}saving=false}
+ var all=dnotes();
  cur.updated=Date.now();
  var rec={id:cur.id,no:cur.no,f:cur.f,rows:cur.rows,updated:cur.updated},i=all.findIndex(function(x){return x.id===cur.id});
  if(i>-1)all[i]=rec;else all.push(rec);
  if(!store.set('sr_dnotes',all))return;
- if(cur.fresh){S.dnext=(parseInt(S.dnext,10)||0)+1;saveCtr();cur.fresh=false}
  $('#dno').textContent=cur.no;toast('Saved delivery note '+cur.no);
 }
 document.addEventListener('change',function(e){var t=e.target;
@@ -683,131 +738,219 @@ $('#rPdf').onclick=function(){doPdf(this,'r',false)};
 $('#rWa').onclick=function(){doPdf(this,'r',true)};
 $('#dPdf').onclick=function(){doPdf(this,'d',false)};
 $('#dWa').onclick=function(){doPdf(this,'d',true)};
-$('#bExp').onclick=function(){
- var b=new Blob([JSON.stringify({settings:S,reports:reports(),receipts:receipts(),dnotes:dnotes(),items:items(),users:users,rec:JSON.parse(localStorage.getItem('sr_rec')||'null')})],{type:'application/json'});
- var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='service-reports-backup.json';a.click();
+/* ---- backup and moving data into the shared database ---- */
+async function commitWait(col,ops){if(ops.length)await writeOps(col,ops)}
+async function mergeIn(d){
+ if(navigator.onLine===false)throw {code:'unavailable'};
+ var tot=0,maxNo={next:0,rnext:0,dnext:0},map=[['reports','next'],['receipts','rnext'],['dnotes','dnext']];
+ for(var i=0;i<map.length;i++){
+  var c=map[i][0],f=map[i][1],arr=d[c]||[];if(!arr.length)continue;
+  var q=await fdb.collection(c).get(),have={};q.forEach(function(x){have[x.id]=x.data().updated||0});
+  var ops=[];
+  arr.forEach(function(r){if(!r||!r.id)return;var nn=parseInt(String(r.no||'').replace(/\D/g,''),10);if(nn>=maxNo[f])maxNo[f]=nn+1;
+   if(!(r.id in have)||(r.updated||0)>have[r.id])ops.push(['set',JSON.parse(JSON.stringify(r))])});
+  await commitWait(c,ops);tot+=ops.length;
+ }
+ if(d.items&&d.items.length){
+  var iq=await fdb.collection('items').get(),names={},io=[];iq.forEach(function(x){names[String(x.data().name||'').toLowerCase()]=1});
+  d.items.forEach(function(x){var k=x&&x.name?String(x.name).toLowerCase():'';if(k&&!names[k]){names[k]=1;io.push(['set',{id:'i'+Date.now()+Math.random().toString(36).slice(2,7),name:x.name,code:x.code||'',unit:x.unit||'pcs'}])}});
+  await commitWait('items',io);
+ }
+ var st=d.settings||{};['next','rnext','dnext'].forEach(function(f){maxNo[f]=Math.max(maxNo[f],parseInt(st[f],10)||0)});
+ await raiseCounters(maxNo);
+ return tot;
+}
+$('#bExp').onclick=async function(){
+ var btn=this,old=btn.textContent;btn.disabled=true;btn.textContent='Preparing…';
+ try{
+  var out={app:'Widad Report',exported:new Date().toISOString(),settings:{next:S.next,rnext:S.rnext,dnext:S.dnext}},cs=['reports','receipts','dnotes','items'];
+  for(var i=0;i<cs.length;i++){var q=await fdb.collection(cs[i]).get();out[cs[i]]=q.docs.map(function(x){return x.data()})}
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));a.download='widad-report-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+ }catch(e){fail(e)}finally{btn.disabled=false;btn.textContent=old}
 };
 $('#fImp').onchange=function(e){
- var fl=e.target.files[0];if(!fl)return;var rd=new FileReader();
- rd.onload=function(){try{var d=JSON.parse(rd.result);if(d.users&&d.users.length){users=d.users;saveUsers()}if(d.rec)localStorage.setItem('sr_rec',JSON.stringify(d.rec));if(d.settings){S.next=Math.max(+S.next||0,+d.settings.next||0);S.rnext=Math.max(+S.rnext||0,+d.settings.rnext||0);S.dnext=Math.max(+S.dnext||0,+d.settings.dnext||0);saveCtr()}
-  var all=reports();(d.reports||[]).forEach(function(r){var i=all.findIndex(function(x){return x.id===r.id});if(i>-1){if((r.updated||0)>(all[i].updated||0))all[i]=r}else all.push(r)});
-  var ra=receipts();(d.receipts||[]).forEach(function(r){var i=ra.findIndex(function(x){return x.id===r.id});if(i>-1){if((r.updated||0)>(ra[i].updated||0))ra[i]=r}else ra.push(r)});store.set('sr_receipts',ra);store.set('sr_reports',all);
-  var da=dnotes();(d.dnotes||[]).forEach(function(r){var i=da.findIndex(function(x){return x.id===r.id});if(i>-1){if((r.updated||0)>(da[i].updated||0))da[i]=r}else da.push(r)});store.set('sr_dnotes',da);
-  var ia=items();(d.items||[]).forEach(function(r){if(!ia.some(function(x){return x.name===r.name}))ia.push(r)});store.set('sr_items',ia);renderList();toast('Backup imported')}catch(x){toast('That file is not a valid backup')}};
+ var fl=e.target.files[0];if(!fl)return;var rd=new FileReader();e.target.value='';
+ rd.onload=async function(){var d;try{d=JSON.parse(rd.result)}catch(x){toast('That file is not a valid backup');return}
+  toast('Importing…');try{var n=await mergeIn(d);toast(n?'Backup imported: '+n+' documents added or updated':'Backup imported. Everything in it was already here.')}catch(x){fail(x)}};
  rd.readAsText(fl);
 };
-
-/* ---- sign-in ---- */
-function hex(b){return Array.from(new Uint8Array(b)).map(function(x){return x.toString(16).padStart(2,'0')}).join('')}
-var SK=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
-function sha256(m){
- var H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19],l=m.length,n=((l+9+63)>>6)<<6,b=new Uint8Array(n);b.set(m);b[l]=0x80;
- var dv=new DataView(b.buffer);dv.setUint32(n-4,(l*8)>>>0);dv.setUint32(n-8,Math.floor(l/0x20000000));
- var w=new Uint32Array(64),i,o;
- for(o=0;o<n;o+=64){
-  for(i=0;i<16;i++)w[i]=dv.getUint32(o+i*4);
-  for(i=16;i<64;i++){var a=w[i-15],c=w[i-2];w[i]=(w[i-16]+(((a>>>7)|(a<<25))^((a>>>18)|(a<<14))^(a>>>3))+w[i-7]+(((c>>>17)|(c<<15))^((c>>>19)|(c<<13))^(c>>>10)))|0}
-  var A=H[0],B=H[1],C=H[2],D=H[3],E=H[4],F=H[5],G=H[6],Q=H[7];
-  for(i=0;i<64;i++){
-   var t1=(Q+(((E>>>6)|(E<<26))^((E>>>11)|(E<<21))^((E>>>25)|(E<<7)))+((E&F)^(~E&G))+SK[i]+w[i])|0;
-   var t2=((((A>>>2)|(A<<30))^((A>>>13)|(A<<19))^((A>>>22)|(A<<10)))+((A&B)^(A&C)^(B&C)))|0;
-   Q=G;G=F;F=E;E=(D+t1)|0;D=C;C=B;B=A;A=(t1+t2)|0}
-  H[0]=(H[0]+A)|0;H[1]=(H[1]+B)|0;H[2]=(H[2]+C)|0;H[3]=(H[3]+D)|0;H[4]=(H[4]+E)|0;H[5]=(H[5]+F)|0;H[6]=(H[6]+G)|0;H[7]=(H[7]+Q)|0}
- var out=new Uint8Array(32),ov=new DataView(out.buffer);for(i=0;i<8;i++)ov.setUint32(i*4,H[i]);return out}
-function pbkdf2js(pw,salt){
- var k=pw.length>64?sha256(pw):pw,ip=new Uint8Array(64),op=new Uint8Array(64),i;
- for(i=0;i<64;i++){var kb=i<k.length?k[i]:0;ip[i]=kb^0x36;op[i]=kb^0x5c}
- function hm(m){var x=new Uint8Array(64+m.length);x.set(ip);x.set(m,64);var h=sha256(x),y=new Uint8Array(96);y.set(op);y.set(h,64);return sha256(y)}
- var s=new Uint8Array(salt.length+4);s.set(salt);s[s.length-1]=1;
- var u=hm(s),t=new Uint8Array(u);
- for(var r=1;r<100000;r++){u=hm(u);for(i=0;i<32;i++)t[i]^=u[i]}
- return t}
-function hash(pw,salt){
- var en=new TextEncoder();
- if(window.crypto&&crypto.subtle)return crypto.subtle.importKey('raw',en.encode(pw),'PBKDF2',false,['deriveBits']).then(function(k){return crypto.subtle.deriveBits({name:'PBKDF2',salt:en.encode(salt),iterations:100000,hash:'SHA-256'},k,256)}).then(hex);
- return new Promise(function(res){setTimeout(function(){res(hex(pbkdf2js(en.encode(pw),en.encode(salt))))},30)})}
-function rnd(){var a=new Uint8Array(12),i;if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(a);else for(i=0;i<12;i++)a[i]=Math.floor(Math.random()*256);return hex(a)}
-function uid(s){return String(s).trim().toLowerCase().replace(/[^a-z0-9._-]/g,'')}
-async function mkUser(u,name,pw,role){var salt=rnd(),rec={u:u,name:name,role:role,salt:salt,hash:await hash(pw,salt)};users=users.filter(function(x){return x.u!==u}).concat([rec]);saveUsers();return rec}
-function saveUsers(){try{localStorage.setItem('sr_users',JSON.stringify(users))}catch(e){fail(e)}}
-function showLogin(mode,e){
- show('#vLogin');$('#bar').hidden=true;
- var setup=!users.length&&!mode;
- $('#lgName').parentElement.style.display=setup?'':'none';
- $('#lgTitle').textContent=setup?'Create the admin account':'Sign in';
- $('#lgGo').textContent=setup?'Create admin account':'Sign in';
- $('#lgGo').disabled=!!mode;
- $('#loginMsg').textContent=mode==='unavail'?'Shared storage is not available. Open this page in claude.ai while signed in to your account.':mode==='err'?'Could not load data'+(e&&e.message?': '+e.message:''):'';
+function localData(){var o={};try{['reports','receipts','dnotes','items'].forEach(function(c){o[c]=JSON.parse(localStorage.getItem('sr_'+c)||'[]')});o.settings=JSON.parse(localStorage.getItem('sr_counters')||'{}')}catch(e){}return o}
+var migSkipped=false;
+function checkMig(){
+ var box=$('#migBox'),done=false;try{done=localStorage.getItem('sr_migrated')==='1'}catch(e){}
+ var d=localData(),r=(d.reports||[]).length,v=(d.receipts||[]).length,dn=(d.dnotes||[]).length;
+ if(done||migSkipped||!(r+v+dn)){box.hidden=true;return}
+ $('#migTxt').textContent='This device still has documents saved before the update: '+r+' service report'+(r===1?'':'s')+', '+v+' receipt'+(v===1?'':'s')+' and '+dn+' delivery note'+(dn===1?'':'s')+'. Upload them so they show on every device.';
+ box.hidden=false;
 }
-function enter(u){
- sess=u;try{sessionStorage.setItem('sr_sess',JSON.stringify({u:u.u}))}catch(e){}
- $('#lgPass').value='';
- var adm=u.role==='admin';
- $('#bar').hidden=false;$('#who').textContent=u.name;
+$('#migGo').onclick=async function(){
+ var btn=this;btn.disabled=true;btn.textContent='Uploading…';
+ try{var n=await mergeIn(localData());try{localStorage.setItem('sr_migrated','1')}catch(x){}$('#migBox').hidden=true;toast('Uploaded '+n+' documents to the shared data')}
+ catch(e){fail(e)}finally{btn.disabled=false;btn.textContent='Upload to shared data'}
+};
+$('#migSkip').onclick=function(){migSkipped=true;$('#migBox').hidden=true};
+
+/* ---- sign-in (Firebase accounts) ---- */
+function uid(s){return String(s).trim().toLowerCase().replace(/[^a-z0-9._-]/g,'')}
+function emailOf(s){s=String(s||'').trim().toLowerCase();return s.indexOf('@')>-1?s:uid(s)+'@widad-reports.app'}
+function authMsg(e){
+ var c=e&&e.code||'';
+ if(/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c))return 'Username/email or password is incorrect.';
+ if(/too-many-requests/.test(c))return 'Too many tries. Wait a few minutes and try again.';
+ if(/network-request-failed/.test(c))return 'No internet connection. Check it and try again.';
+ if(/email-already-in-use/.test(c))return 'That username or email is already used.';
+ if(/invalid-email/.test(c))return 'That username or email is not valid.';
+ if(/weak-password/.test(c))return 'Use a password of at least 6 characters.';
+ if(/operation-not-allowed/.test(c))return 'Email/Password sign-in is turned off in Firebase (Security → Authentication → Sign-in method).';
+ if(/requires-recent-login/.test(c))return 'Sign out, sign in again, then change the password.';
+ if(c&&c.indexOf('auth/')!==0)return dbMsg(e);
+ return 'Could not sign in'+(e&&e.message?': '+e.message:'');
+}
+var setupMode=false,pendingSetup=null,loginNote='',unsubs={},LIM={reports:100,receipts:100,dnotes:100},more={};
+function showLogin(msg){
+ stopListen();show('#vLogin');$('#bar').hidden=true;
+ $('#lgName').parentElement.style.display=setupMode?'':'none';
+ $('#lgTitle').textContent=setupMode?'First-time setup: create the admin account':'Sign in';
+ $('#lgGo').textContent=setupMode?'Create admin account':'Sign in';
+ $('#lgSetup').textContent=setupMode?'Back to sign in':'First-time setup';
+ $('#lgForgot').style.display=setupMode?'none':'';
+ $('#lgGo').disabled=false;var m=$('#loginMsg');m.style.color='';m.textContent=msg||'';
+}
+function on(id){var v=$(id);return v&&v.classList.contains('on')}
+function refresh(c){
+ if(c==='reports'&&on('#vList'))renderList();
+ if(c==='receipts'&&on('#vRList'))renderRList();
+ if(c==='dnotes'&&on('#vDList'))renderDList();
+ if(c==='items'&&on('#vItems'))renderItems();
+}
+function refreshNo(){
+ if(!cur||!cur.fresh)return;
+ var k=cur.id.charAt(0);
+ if(k==='r'){cur.no=(S.prefix||'')+String(S.next).padStart(3,'0');var e=$('#srno');if(e)e.textContent=cur.no}
+ if(k==='v'){cur.no=String(S.rnext).padStart(3,'0');var e2=$('#rno');if(e2)e2.textContent=cur.no}
+ if(k==='d'){cur.no=String(S.dnext).padStart(3,'0');var e3=$('#dno');if(e3)e3.textContent=cur.no}
+}
+function snapErr(e){toast(dbMsg(e))}
+function listenCol(c){
+ if(unsubs[c])unsubs[c]();
+ unsubs[c]=fdb.collection(c).orderBy('updated','desc').limit(LIM[c]).onSnapshot(function(q){
+  cache['sr_'+c]=q.docs.map(function(d){return d.data()});more[c]=q.size>=LIM[c];refresh(c)},snapErr);
+}
+function listen(){
+ stopListen();
+ ['reports','receipts','dnotes'].forEach(listenCol);
+ unsubs.items=fdb.collection('items').onSnapshot(function(q){cache.sr_items=q.docs.map(function(d){return d.data()});refresh('items')},snapErr);
+ unsubs.counters=fdb.collection('meta').doc('counters').onSnapshot(function(d){var c=d.exists?d.data():{};S.next=parseInt(c.next,10)||DEF.next||1;S.rnext=parseInt(c.rnext,10)||DEF.rnext||1;S.dnext=parseInt(c.dnext,10)||1;refreshNo()},snapErr);
+ if(sess&&sess.role==='admin')unsubs.users=fdb.collection('users').onSnapshot(function(q){users=q.docs.map(function(d){var x=d.data();x.uid=d.id;return x});if(on('#vUsers'))renderUsers()},snapErr);
+}
+function stopListen(){Object.keys(unsubs).forEach(function(k){try{unsubs[k]()}catch(e){}});unsubs={};cache={sr_reports:[],sr_receipts:[],sr_dnotes:[],sr_items:[]};users=[]}
+/* a "Show older" button under each list once 100 documents are shown */
+[['reports','#list',function(){return renderList}],['receipts','#rlist',function(){return renderRList}],['dnotes','#dlist',function(){return renderDList}]].forEach(function(x){
+ var L=$(x[1]),bt=document.createElement('button');bt.className='noprint';bt.textContent='Show older';bt.hidden=true;bt.style.marginTop='8px';
+ L.parentNode.insertBefore(bt,L.nextSibling);
+ bt.onclick=function(){LIM[x[0]]+=100;listenCol(x[0])};
+ new MutationObserver(function(){bt.hidden=!more[x[0]]}).observe(L,{childList:true});
+});
+function enter(p){
+ sess=p;$('#lgPass').value='';
+ var adm=p.role==='admin';
+ $('#bar').hidden=false;$('#who').textContent=p.name||p.u||'';
  $('#bUsers').style.display=adm?'':'none';$('#bItems').style.display=adm?'':'none';$('#bExp').parentElement.style.display=adm?'':'none';
- renderList();show('#vList');
+ listen();$('#list').innerHTML='<div class="empty">Loading…</div>';show('#vList');checkMig();
+}
+async function bootstrap(u,createdNow){
+ var b=fdb.batch();
+ b.set(fdb.collection('meta').doc('setup'),{admin:u.uid,at:Date.now()});
+ b.set(fdb.collection('users').doc(u.uid),{name:pendingSetup.name,u:pendingSetup.u,email:u.email,role:'admin',active:true,created:Date.now()});
+ try{await b.commit()}catch(e){loginNote=dbMsg({code:'setup-exists'});if(createdNow){try{await u.delete()}catch(x){}}throw {code:'setup-exists'}}
+ var b2=fdb.batch();DEFAULT_ITEMS.forEach(function(x){b2.set(fdb.collection('items').doc(x.id),x)});
+ try{await b2.commit()}catch(e){}
 }
 $('#lgGo').onclick=async function(){
- var u=uid($('#lgUser').value),pw=$('#lgPass').value,m=$('#loginMsg');
- if(!u||pw.length<6){m.textContent='Enter a username and a password of at least 6 characters.';return}
- m.textContent='Please wait…';
+ var id=$('#lgUser').value.trim(),pw=$('#lgPass').value,m=$('#loginMsg'),btn=this;m.style.color='';
+ if(!fauth){m.textContent='Cannot reach the server. Check your internet connection and reload the page.';return}
+ if(!id||pw.length<6){m.textContent='Enter your username or email and a password of at least 6 characters.';return}
+ var em=emailOf(id);if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){m.textContent='That username or email is not valid.';return}
+ m.textContent='Please wait…';btn.disabled=true;
  try{
-  if(!users.length){var rc=rnd().slice(0,12).toUpperCase(),rs=rnd();localStorage.setItem('sr_rec',JSON.stringify({salt:rs,hash:await hash(rc,rs)}));
-   var ad=await mkUser(u,$('#lgName').value.trim()||u,pw,'admin');enter(ad);var bx=$('#rcBox');bx.hidden=false;bx.querySelector('b').textContent=rc;return}
-  var x=users.find(function(z){return z.u===u});
-  if(!x||(await hash(pw,x.salt))!==x.hash){m.textContent='Username or password is incorrect.';return}
-  enter(x);
- }catch(e){m.textContent='Could not sign in'+(e&&e.message?': '+e.message:'')}
+  if(setupMode){
+   pendingSetup={name:$('#lgName').value.trim()||id,u:id.toLowerCase(),created:false};
+   try{await fauth.createUserWithEmailAndPassword(em,pw);pendingSetup.created=true}
+   catch(e){if(e.code==='auth/email-already-in-use')await fauth.signInWithEmailAndPassword(em,pw);else throw e}
+  }else await fauth.signInWithEmailAndPassword(em,pw);
+ }catch(e){pendingSetup=null;m.textContent=authMsg(e);btn.disabled=false}
 };
 $('#lgPass').addEventListener('keydown',function(e){if(e.key==='Enter')$('#lgGo').click()});
-$('#bOut').onclick=function(){sess=null;cur=null;try{sessionStorage.removeItem('sr_sess')}catch(e){}$('#lgUser').value='';showLogin()};
+$('#lgSetup').onclick=function(){setupMode=!setupMode;showLogin(setupMode?'Use this only once, when the app is used for the first time. The first account becomes the admin. An email address is best, so you can reset the password if you forget it.':'')};
+$('#lgForgot').onclick=async function(){
+ var id=$('#lgUser').value.trim(),m=$('#loginMsg');m.style.color='';
+ if(!id){m.textContent='Type your email address above, then tap Forgot password.';return}
+ if(id.indexOf('@')<0){m.textContent='Reset emails work only for accounts that sign in with an email address. Ask your admin to add a new account for you.';return}
+ try{await fauth.sendPasswordResetEmail(id);m.style.color='var(--acc)';m.textContent='We sent a password reset link to '+id+'. Check your inbox and spam folder.'}catch(e){m.textContent=authMsg(e)}
+};
+$('#bOut').onclick=async function(){cur=null;setupMode=false;$('#lgUser').value='';try{await fauth.signOut()}catch(e){showLogin()}};
+$('#bPass').onclick=function(){$('#pwOld').value='';$('#pwNew').value='';$('#pwMsg').textContent='';show('#vPass')};
+$('#pwGo').onclick=async function(){
+ var o=$('#pwOld').value,n=$('#pwNew').value,m=$('#pwMsg'),u=fauth.currentUser,btn=this;m.style.color='';
+ if(n.length<6){m.textContent='Use a new password of at least 6 characters.';return}
+ btn.disabled=true;
+ try{await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,o));await u.updatePassword(n);
+  m.style.color='var(--acc)';m.textContent='Password changed. Use the new one next time you sign in.';$('#pwOld').value='';$('#pwNew').value=''}
+ catch(e){m.textContent=/invalid-credential|wrong-password/.test(e.code||'')?'The current password is not correct.':authMsg(e)}
+ finally{btn.disabled=false}
+};
 
+/* ---- users (admin) ---- */
 function renderUsers(){
- $('#uList').innerHTML=users.map(function(x){return '<div class="item"><b>'+esc(x.name)+' <small style="color:var(--mut)">'+esc(x.u)+' · '+esc(x.role)+'</small></b><input type="password" placeholder="New password" data-pw="'+esc(x.u)+'" style="width:150px;margin:0" autocomplete="new-password"><button data-rp="'+esc(x.u)+'">Set password</button>'+(x.u!==sess.u?'<button class="del" data-du="'+esc(x.u)+'">Remove</button>':'')+'</div>'}).join('');
+ var me=sess&&sess.uid,list=users.slice().sort(function(a,b){return String(a.name).localeCompare(String(b.name))});
+ $('#uList').innerHTML=list.length?list.map(function(x){var off=x.active===false;
+  return '<div class="item"><b>'+esc(x.name)+' <small style="color:var(--mut)">'+esc(x.u||x.email)+' · '+esc(x.role)+(off?' · turned off':'')+'</small></b>'+
+   (x.uid===me?'<span>You</span>':'<button data-ut="'+esc(x.uid)+'">'+(off?'Turn on':'Turn off')+'</button><button data-ur="'+esc(x.uid)+'">'+(x.role==='admin'?'Make engineer':'Make admin')+'</button>')+'</div>'}).join('')
+  :'<div class="empty">No users yet.</div>';
 }
 $('#bUsers').onclick=function(){renderUsers();show('#vUsers')};
+function secondary(){var a;try{a=firebase.app('adder')}catch(e){a=firebase.initializeApp(FB_CFG,'adder')}try{a.auth().setPersistence(firebase.auth.Auth.Persistence.NONE)}catch(e){}return a}
 $('#uAdd').onclick=async function(){
- var u=uid($('#uUser').value),n=$('#uName').value.trim(),p=$('#uPass').value;
- if(!u||p.length<6){toast('Enter a username and a password of 6+ characters');return}
- if(users.some(function(x){return x.u===u})){toast('That username is already taken');return}
- try{await mkUser(u,n||u,p,$('#uRole').value);$('#uName').value='';$('#uUser').value='';$('#uPass').value='';renderUsers();toast('User added')}catch(e){fail(e)}
+ var id=$('#uUser').value.trim(),n=$('#uName').value.trim(),p=$('#uPass').value,btn=this;
+ if(!id||p.length<6){toast('Enter a username or email and a password of 6+ characters');return}
+ var em=emailOf(id);if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){toast('That username or email is not valid');return}
+ btn.disabled=true;
+ try{
+  var sa=secondary().auth(),cr=await sa.createUserWithEmailAndPassword(em,p),nu=cr.user.uid;await sa.signOut();
+  await fdb.collection('users').doc(nu).set({name:n||id,u:id.toLowerCase(),email:em,role:$('#uRole').value,active:true,created:Date.now()});
+  $('#uName').value='';$('#uUser').value='';$('#uPass').value='';toast('User added. They sign in with '+id);
+ }catch(e){toast(e.code==='auth/email-already-in-use'?'That username or email was already used. Choose another one.':authMsg(e))}
+ finally{btn.disabled=false}
 };
 document.addEventListener('click',async function(e){
  var t=e.target;
  try{
-  if(t.dataset.rp){var p=$('[data-pw="'+t.dataset.rp+'"]').value;if(p.length<6){toast('Password must be 6+ characters');return}var x=users.find(function(z){return z.u===t.dataset.rp});await mkUser(x.u,x.name,p,x.role);if(sess&&sess.u===x.u)sess=users.find(function(z){return z.u===x.u});renderUsers();toast('Password changed')}
-  if(t.dataset.du&&sess&&t.dataset.du!==sess.u){if(t.dataset.arm!=='1'){t.dataset.arm='1';t.textContent='Tap again to remove';return}users=users.filter(function(z){return z.u!==t.dataset.du});saveUsers();renderUsers();toast('User removed')}
+  if(t.dataset.ut){var x=users.find(function(z){return z.uid===t.dataset.ut});if(x)await fdb.collection('users').doc(x.uid).update({active:x.active===false});toast(x&&x.active===false?'User turned on':'User turned off')}
+  if(t.dataset.ur){var y=users.find(function(z){return z.uid===t.dataset.ur});if(y)await fdb.collection('users').doc(y.uid).update({role:y.role==='admin'?'engineer':'admin'});toast('Role changed')}
  }catch(err){fail(err)}
 });
 
-async function load(){
- try{
-  cache.sr_counters=JSON.parse(localStorage.getItem('sr_counters')||'{}');
-  cache.sr_reports=JSON.parse(localStorage.getItem('sr_reports')||'[]');
-  cache.sr_receipts=JSON.parse(localStorage.getItem('sr_receipts')||'[]');
-  cache.sr_dnotes=JSON.parse(localStorage.getItem('sr_dnotes')||'[]');
-  cache.sr_items=JSON.parse(localStorage.getItem('sr_items')||'[]');
-  if(!localStorage.getItem('sr_items_seed2')){ /* add the standard items once, and apply corrected units */
-   DEFAULT_ITEMS.forEach(function(x){var e=cache.sr_items.find(function(y){return y.name.toLowerCase()===x.name.toLowerCase()});if(e)e.unit=x.unit;else cache.sr_items.push(x)});
-   localStorage.setItem('sr_items',JSON.stringify(cache.sr_items));localStorage.setItem('sr_items_seed2','1')}
-  users=JSON.parse(localStorage.getItem('sr_users')||'[]');
- }catch(e){}
- S=mkS(cache.sr_counters);
- var s=null;try{s=JSON.parse(sessionStorage.getItem('sr_sess')||'null')}catch(e){}
- var u=s&&users.find(function(x){return x.u===s.u});
- if(u)enter(u);else showLogin();
+/* ---- start ---- */
+function init(){
+ if(!window.firebase){showLogin('Cannot reach the server. Check your internet connection, then reload the page.');$('#lgGo').disabled=true;return}
+ fapp=firebase.initializeApp(FB_CFG);fauth=fapp.auth();fdb=fapp.firestore();
+ try{fdb.enablePersistence({synchronizeTabs:true}).catch(function(){})}catch(e){}
+ showLogin('Checking sign-in…');$('#lgGo').disabled=true;
+ fauth.onAuthStateChanged(async function(u){
+  if(!u){sess=null;var n=loginNote;loginNote='';showLogin(n);return}
+  try{
+   var ref=fdb.collection('users').doc(u.uid),d=await ref.get();
+   if(!d.exists&&pendingSetup){await bootstrap(u,pendingSetup.created);d=await ref.get();toast('Admin account created. Add your team under Users.')}
+   pendingSetup=null;setupMode=false;
+   if(!d.exists){loginNote='This account is not part of Widad Report yet. Ask your admin to add you.';await fauth.signOut();return}
+   var p=d.data();
+   if(p.active===false){loginNote='This account is turned off. Ask your admin to turn it on.';await fauth.signOut();return}
+   p.uid=u.uid;p.email=u.email;enter(p);
+  }catch(e){pendingSetup=null;setupMode=false;var msg=dbMsg(e);
+   if(fauth.currentUser){loginNote=msg;try{await fauth.signOut()}catch(x){showLogin(msg)}}else{loginNote=msg;showLogin(msg);setTimeout(function(){if(loginNote===msg)loginNote=''},1500)}}
+ });
 }
-$('#lgForgot').onclick=function(){$('#rcArea').hidden=!$('#rcArea').hidden};
-$('#rcOk').onclick=function(){$('#rcBox').hidden=true};
-$('#rcGo').onclick=async function(){
- var m=$('#loginMsg'),u=uid($('#lgUser').value),pw=$('#lgPass').value,code=$('#rcIn').value.trim().toUpperCase().replace(/\s/g,'');
- var rec=null;try{rec=JSON.parse(localStorage.getItem('sr_rec')||'null')}catch(e){}
- var x=users.find(function(z){return z.u===u});
- if(!rec||!x||x.role!=='admin'||pw.length<6){m.textContent='Enter the admin username, a new password (6+ characters) and the recovery code.';return}
- if((await hash(code,rec.salt))!==rec.hash){m.textContent='That recovery code is not correct.';return}
- await mkUser(x.u,x.name,pw,x.role);m.textContent='Password changed. Press Sign in.';$('#rcArea').hidden=true;
-};
-load();
+init();
 })();
 </script>
 </body>
